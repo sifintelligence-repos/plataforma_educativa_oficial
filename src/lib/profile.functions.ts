@@ -1,6 +1,5 @@
 import { createServerFn } from "@tanstack/react-start";
 import { authMiddleware } from "@/lib/auth/middleware";
-import { COURSES, LESSONS, courseById } from "@/lib/catalog";
 import { getSql } from "@/lib/db";
 
 export type ProfileLesson = { id: string; title: string; done: boolean };
@@ -74,18 +73,23 @@ async function signalFor(
   today: string,
 ): Promise<ProfileSignal> {
   const sql = await getSql();
-  const lessons = courseId ? LESSONS.filter((lesson) => lesson.courseId === courseId) : [];
+  const lessonRows = courseId
+    ? await sql<{ id: string; title: string }>`select id, title from academy_lessons where program_id = ${courseId} order by position asc`
+    : [];
   const doneRows = await sql<{ lesson_id: string; done: boolean }>`
     select lesson_id, done from lesson_progress where user_id = ${userId}
   `;
   const doneSet = new Set(doneRows.filter((row) => row.done === true || String(row.done) === "t" || String(row.done) === "true").map((row) => row.lesson_id));
-  const finished = lessons.filter((lesson) => doneSet.has(lesson.id)).length;
-  const total = lessons.length;
+  const finished = lessonRows.filter((lesson) => doneSet.has(lesson.id)).length;
+  const total = lessonRows.length;
   const pct = total === 0 ? 0 : Math.round((100 * finished) / total);
   const dayRows = await sql<{ day: string }>`
     select day::text as day from attendance_days where user_id = ${userId}
   `;
   const present = new Set(dayRows.map((row) => String(row.day).slice(0, 10)));
+  const titleRows = courseId
+    ? await sql<{ title: string }>`select title from academy_programs where id = ${courseId}`
+    : [];
   const gradeRows = courseId
     ? await sql<{ score: number; comment: string }>`
         select score, comment from course_grades where user_id = ${userId} and course_id = ${courseId}
@@ -104,7 +108,7 @@ async function signalFor(
     name: name.trim() || gmail,
     gmail,
     courseId,
-    courseTitle: courseById(courseId ?? "")?.title ?? "Sin programa",
+    courseTitle: titleRows[0]?.title ?? "Sin programa",
     done: finished,
     total,
     pct,
@@ -116,7 +120,7 @@ async function signalFor(
     practice,
     potential,
     potentialLabel,
-    lessons: lessons.map((lesson) => ({ id: lesson.id, title: lesson.title, done: doneSet.has(lesson.id) })),
+    lessons: lessonRows.map((lesson) => ({ id: lesson.id, title: lesson.title, done: doneSet.has(lesson.id) })),
     days,
   };
 }
@@ -181,7 +185,8 @@ export const setGrade = createServerFn({ method: "POST" })
     const student = target[0];
     if (!student || student.role !== "estudiante" || !student.study_id) throw new Error("No es un estudiante");
     if (mine.role === "profesor" && mine.teaches !== student.study_id) throw new Error("Esa materia no es tuya");
-    if (!COURSES.some((course) => course.id === student.study_id)) throw new Error("Programa desconocido");
+    const known = await sql<{ id: string }>`select id from academy_programs where id = ${student.study_id}`;
+    if (!known[0]) throw new Error("Programa desconocido");
     await sql`
       insert into course_grades (user_id, course_id, score, comment, graded_by)
       values (${data.userId}, ${student.study_id}, ${data.score}, ${data.comment}, ${context.userId})

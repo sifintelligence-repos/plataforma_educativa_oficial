@@ -2,13 +2,13 @@ import { useState, type FormEvent } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { useCampus } from "@/components/campus";
 import { useIngress } from "@/components/ingress";
-import { EVENTS, daysUntil, formatDay } from "@/lib/catalog";
+import { formatDay } from "@/lib/catalog";
 import { addAcademyEvent } from "@/lib/ingress.functions";
 
 export const Route = createFileRoute("/_app/eventos")({ component: EventsPage });
 
 function EventsPage() {
-  const { snapshot, loading, error, reload, toggleRsvp } = useCampus();
+  const { snapshot, loading, error, reload } = useCampus();
   const { snapshot: ingress, reload: reloadIngress } = useIngress();
   const canPost = ingress?.profile?.role === "profesor" || ingress?.profile?.role === "ceo";
   const [title, setTitle] = useState("");
@@ -20,7 +20,6 @@ function EventsPage() {
   if (loading || !snapshot) {
     return <p className="text-sm text-muted">{error ?? "Cargando la agenda…"} {error ? <button className="btn btn-ghost" type="button" onClick={reload}>Reintentar</button> : null}</p>;
   }
-  const going = new Set(snapshot.rsvps.filter((row) => row.going).map((row) => row.eventId));
   async function publish(event: FormEvent) {
     event.preventDefault();
     setFormError(null);
@@ -66,28 +65,7 @@ function EventsPage() {
             </li>
           );
         })}
-        {EVENTS.map((event) => {
-          const day = formatDay(event.date);
-          const left = daysUntil(event.date);
-          const on = going.has(event.id);
-          return (
-            <li key={event.id} className="glass flex flex-col gap-4 p-5 sm:flex-row">
-              <div className="sm:w-24">
-                <p className="font-serif text-4xl tabular-nums leading-none">{day.day}</p>
-                <p className="kicker mt-1">{day.month}</p>
-                <p className="mt-2 text-xs text-muted">{left >= 0 ? `en ${left} días` : "pasado"}</p>
-              </div>
-              <div className="min-w-0 flex-1">
-                <h2 className="font-serif text-2xl">{event.title}</h2>
-                <p className="mt-1 text-sm text-muted">{event.time} · {event.place}</p>
-                <p className="mt-2 text-sm">{event.detail}</p>
-                <button type="button" className={on ? "btn btn-ghost mt-4" : "btn btn-ink mt-4"} onClick={() => toggleRsvp(event.id, !on)}>
-                  {on ? "Quitar de mi agenda" : "Asistiré"}
-                </button>
-              </div>
-            </li>
-          );
-        })}
+        {(ingress?.events ?? []).length === 0 ? <li className="text-sm text-muted">No hay encuentros publicados por el equipo.</li> : null}
       </ol>
     </div>
   );

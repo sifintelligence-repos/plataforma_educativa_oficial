@@ -3,7 +3,6 @@ import { authMiddleware } from "@/lib/auth/middleware";
 import {
   APPS,
   EVENTS,
-  LESSONS,
   MATERIALS,
   PROFESSORS,
   type MaterialState,
@@ -151,12 +150,14 @@ export const getCampus = createServerFn({ method: "GET" })
 export const setLessonDone = createServerFn({ method: "POST" })
   .validator((input: { lessonId: string; done: boolean }) => {
     const lessonId = String(input?.lessonId ?? "");
-    if (!LESSONS.some((lesson) => lesson.id === lessonId)) throw new Error("Lección desconocida");
+    if (!/^[\w-]{2,80}$/.test(lessonId)) throw new Error("Lección desconocida");
     return { lessonId, done: Boolean(input?.done) };
   })
   .middleware([authMiddleware])
   .handler(async ({ context, data }) => {
     const sql = await getSql();
+    const known = await sql<{ id: string }>`select id from academy_lessons where id = ${data.lessonId}`;
+    if (!known[0]) throw new Error("Lección desconocida");
     await sql`
       insert into lesson_progress (user_id, lesson_id, done)
       values (${context.userId}, ${data.lessonId}, ${data.done})

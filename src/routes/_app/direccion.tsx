@@ -1,9 +1,8 @@
-import { useState } from "react";
+import { useState, type FormEvent } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { useIngress } from "@/components/ingress";
-import { COURSES, courseById } from "@/lib/catalog";
-import { adminUpdatePerson, readDocument, reviewPayment } from "@/lib/ingress.functions";
-import type { IngressPerson } from "@/lib/ingress.functions";
+import { adminUpdatePerson, publishProgram, readDocument, reviewPayment } from "@/lib/ingress.functions";
+import type { IngressPerson, PublishedProgram } from "@/lib/ingress.functions";
 
 export const Route = createFileRoute("/_app/direccion")({ component: DirectionPage });
 
@@ -47,6 +46,7 @@ function DirectionPage() {
         Cambiá rol, programa y pago. Los Gmail que entran siempre como CEO se fijan en la configuración de los desarrolladores.
       </p>
       {error ? <p className="mt-3 text-sm text-brass">{error}</p> : null}
+      <PublishForm onSaved={reload} onError={setError} />
       <ul className="mt-5 grid gap-3">
         {snapshot.people.filter((person) => person.gmail !== snapshot.profile?.gmail).length === 0 ? (
           <li className="text-sm text-muted">Todavía no hay otras cuentas. Cuando alguien entre con su Gmail, aparece acá.</li>
@@ -57,6 +57,7 @@ function DirectionPage() {
           <PersonCard
             key={person.userId}
             person={person}
+            programs={snapshot.programs}
             onSaved={reload}
             onError={setError}
             onReview={review}
@@ -77,23 +78,71 @@ function DirectionPage() {
   );
 }
 
+function PublishForm({ onSaved, onError }: { onSaved: () => void; onError: (message: string | null) => void }) {
+  const [title, setTitle] = useState("");
+  const [summary, setSummary] = useState("");
+  const [professorName, setProfessorName] = useState("");
+  const [price, setPrice] = useState("");
+  const [lessons, setLessons] = useState("");
+  const [pending, setPending] = useState(false);
+
+  async function onSubmit(event: FormEvent) {
+    event.preventDefault();
+    setPending(true);
+    onError(null);
+    try {
+      await publishProgram({ data: { title, summary, professorName, price, lessons } });
+      setTitle("");
+      setSummary("");
+      setProfessorName("");
+      setPrice("");
+      setLessons("");
+      onSaved();
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "No se publicó el programa.");
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <form className="glass mt-5 grid gap-3 p-5" onSubmit={onSubmit}>
+      <p className="kicker">Programa del equipo</p>
+      <p className="text-sm text-muted">Acá se carga lo real. Una lección por línea.</p>
+      <label className="grid gap-1 text-sm">Nombre<input className="field" value={title} onChange={(e) => setTitle(e.target.value)} /></label>
+      <label className="grid gap-1 text-sm">De qué se trata<input className="field" value={summary} onChange={(e) => setSummary(e.target.value)} /></label>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className="grid gap-1 text-sm">Profesor<input className="field" value={professorName} onChange={(e) => setProfessorName(e.target.value)} /></label>
+        <label className="grid gap-1 text-sm">Precio<input className="field" value={price} onChange={(e) => setPrice(e.target.value)} /></label>
+      </div>
+      <label className="grid gap-1 text-sm">
+        Lecciones
+        <textarea className="field min-h-28" value={lessons} onChange={(e) => setLessons(e.target.value)} placeholder={"Clase 1\nClase 2"} />
+      </label>
+      <button className="btn btn-ink" type="submit" disabled={pending}>{pending ? "Publicando…" : "Publicar programa"}</button>
+    </form>
+  );
+}
+
 function PersonCard({
   person,
+  programs,
   onSaved,
   onError,
   onReview,
   onDoc,
 }: {
   person: IngressPerson;
+  programs: PublishedProgram[];
   onSaved: () => void;
   onError: (message: string | null) => void;
   onReview: (userId: string, status: "verificado" | "rechazado") => void;
   onDoc: (userId: string) => void;
 }) {
   const [role, setRole] = useState(person.role);
-  const [courseId, setCourseId] = useState(person.studyId ?? person.teaches ?? COURSES[0]?.id ?? "python");
+  const [courseId, setCourseId] = useState(person.studyId ?? person.teaches ?? programs[0]?.id ?? "");
   const [pending, setPending] = useState(false);
-  const study = courseById(person.studyId ?? person.teaches ?? "");
+  const study = programs.find((program) => program.id === (person.studyId ?? person.teaches));
 
   async function save() {
     setPending(true);
@@ -132,7 +181,7 @@ function PersonCard({
           <label className="grid gap-1 text-sm">
             {role === "profesor" ? "Materia" : "Programa"}
             <select className="field" value={courseId} onChange={(e) => setCourseId(e.target.value)}>
-              {COURSES.map((course) => (
+              {programs.map((course) => (
                 <option key={course.id} value={course.id}>
                   {course.title}
                 </option>

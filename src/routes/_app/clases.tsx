@@ -1,7 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { useIngress } from "@/components/ingress";
-import { COURSES, courseById } from "@/lib/catalog";
 import { addClass } from "@/lib/ingress.functions";
 
 export const Route = createFileRoute("/_app/clases")({ component: ClassesPage });
@@ -12,9 +11,10 @@ function ClassesPage() {
   const canPost = profile?.role === "ceo" || profile?.role === "profesor";
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
-  const [courseId, setCourseId] = useState(profile?.teaches || COURSES[0]?.id || "python");
+  const programs = snapshot?.programs ?? [];
+  const [courseId, setCourseId] = useState(profile?.teaches || programs[0]?.id || "");
   const [error, setError] = useState<string | null>(null);
-  const courses = profile?.role === "profesor" ? COURSES.filter((course) => course.id === profile.teaches) : COURSES;
+  const courses = profile?.role === "profesor" ? programs.filter((course) => course.id === profile.teaches) : programs;
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
@@ -61,7 +61,7 @@ function ClassesPage() {
       <ul className="mt-5 grid gap-3">
         {(snapshot?.classes ?? []).map((item) => (
           <li key={item.id} className="glass p-5">
-            <p className="kicker">{courseById(item.courseId)?.title ?? "Programa"}</p>
+            <p className="kicker">{programs.find((course) => course.id === item.courseId)?.title ?? "Programa"}</p>
             <h2 className="mt-2 font-serif text-2xl">{item.title}</h2>
             <p className="mt-2 text-sm">{item.body}</p>
             <p className="mt-3 text-xs text-muted">{item.authorGmail}</p>

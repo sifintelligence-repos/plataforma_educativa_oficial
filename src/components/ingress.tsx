@@ -2,8 +2,8 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import { signOut } from "@/lib/auth/client";
 import { useCurrentUserState } from "@/lib/auth/use-current-user";
 import {
-  confirmEntry,
   getIngress,
+  saveIntake,
   type IngressSnapshot,
 } from "@/lib/ingress.functions";
 
@@ -34,7 +34,7 @@ export function IngressProvider({ children }: { children: ReactNode }) {
         if (!cancelled) setSnapshot(data);
       })
       .catch(() => {
-        if (!cancelled) setSnapshot({ profile: null, classes: [], events: [], contacts: [], people: [] });
+        if (!cancelled) setSnapshot({ profile: null, classes: [], events: [], contacts: [], people: [], programs: [] });
       });
     return () => {
       cancelled = true;
@@ -57,55 +57,54 @@ export function IngressGate({ children }: { children: ReactNode }) {
     );
   }
 
-  if (!snapshot.profile) {
-    if (import.meta.env.DEV) return <DevEnter onDone={reload} />;
-    return <ConfirmCode email={user.primaryEmail ?? ""} onDone={() => reload()} />;
+  const profile = snapshot.profile;
+  const needsIntake =
+    !profile ||
+    profile.phone.length < 8 ||
+    profile.age < 10 ||
+    (profile.role === "estudiante" &&
+      snapshot.programs.length > 0 &&
+      !snapshot.programs.some((program) => program.id === profile.studyId));
+
+  if (needsIntake) {
+    return (
+      <Intake
+        email={user.primaryEmail ?? ""}
+        programs={snapshot.programs}
+        onDone={reload}
+      />
+    );
   }
 
   return children;
 }
 
-function DevEnter({ onDone }: { onDone: () => void }) {
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    let cancelled = false;
-    confirmEntry({ data: { code: "dev" } })
-      .then(() => {
-        if (!cancelled) onDone();
-      })
-      .catch((err) => {
-        if (!cancelled) setError(err instanceof Error ? err.message : "No pudimos abrir la mesa.");
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [onDone]);
-  return (
-    <main className="grid min-h-screen place-items-center px-6">
-      <p className="text-sm text-muted">{error ?? "Abriendo tu mesa…"}</p>
-    </main>
-  );
-}
-
-function ConfirmCode({ email, onDone }: { email: string; onDone: () => void }) {
-  const gmail = email.trim().toLowerCase();
-  const [code, setCode] = useState("");
+function Intake({
+  email,
+  programs,
+  onDone,
+}: {
+  email: string;
+  programs: IngressSnapshot["programs"];
+  onDone: () => void;
+}) {
+  const account = email.trim().toLowerCase();
+  const [gmail, setGmail] = useState(account);
+  const [phone, setPhone] = useState("");
+  const [age, setAge] = useState("");
+  const [studyId, setStudyId] = useState(programs[0]?.id ?? "");
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
-    if (!gmail.endsWith("@gmail.com")) {
-      setError("La cuenta tiene que ser un Gmail.");
-      return;
-    }
     setPending(true);
     setError(null);
     try {
-      await confirmEntry({ data: { code } });
+      await saveIntake({ data: { gmail, phone, age: Number(age), studyId } });
       onDone();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "No pudimos confirmar el código.");
+      setError(err instanceof Error ? err.message : "No se guardó la ficha.");
     } finally {
       setPending(false);
     }
@@ -114,23 +113,36 @@ function ConfirmCode({ email, onDone }: { email: string; onDone: () => void }) {
   return (
     <main className="grid min-h-screen place-items-center px-4 py-8">
       <form className="glass w-full max-w-md p-6 md:p-8" onSubmit={onSubmit}>
-        <p className="kicker">Confirmación</p>
-        <h1 className="mt-2 font-serif text-4xl">Tu Gmail y un código</h1>
-        <p className="mt-3 text-sm text-muted">Nada más. Con esto entrás a probar la mesa.</p>
-        <p className="paper mt-4 px-3 py-3 text-sm">{gmail || "Sin Gmail"}</p>
-        <label className="mt-4 grid gap-1 text-sm">
-          Código
-          <input
-            className="field"
-            value={code}
-            onChange={(e) => setCode(e.target.value)}
-            autoComplete="one-time-code"
-            inputMode="text"
-          />
+        <p className="kicker">Ficha</p>
+        <h1 className="mt-2 text-4xl font-light tracking-tight">Antes de entrar</h1>
+        <p className="mt-3 text-sm text-muted">Gmail, teléfono, edad y el programa que vas a estudiar.</p>
+        <label className="mt-5 grid gap-1 text-sm">
+          Gmail
+          <input className="field" type="email" value={gmail} onChange={(e) => setGmail(e.target.value)} autoComplete="email" />
+        </label>
+        <label className="mt-3 grid gap-1 text-sm">
+          Teléfono
+          <input className="field" value={phone} onChange={(e) => setPhone(e.target.value)} inputMode="tel" autoComplete="tel" placeholder="11 5555 5555" />
+        </label>
+        <label className="mt-3 grid gap-1 text-sm">
+          Edad
+          <input className="field" value={age} onChange={(e) => setAge(e.target.value)} inputMode="numeric" />
+        </label>
+        <label className="mt-3 grid gap-1 text-sm">
+          Qué vas a estudiar
+          {programs.length === 0 ? (
+            <p className="paper px-3 py-3 text-sm text-muted">El equipo todavía no cargó programas. Sin eso no se puede elegir.</p>
+          ) : (
+            <select className="field" value={studyId} onChange={(e) => setStudyId(e.target.value)}>
+              {programs.map((program) => (
+                <option key={program.id} value={program.id}>{program.title}</option>
+              ))}
+            </select>
+          )}
         </label>
         {error ? <p className="mt-3 text-sm text-brass">{error}</p> : null}
         <button className="btn btn-ink mt-4" type="submit" disabled={pending}>
-          {pending ? "Entrando…" : "Entrar"}
+          {pending ? "Guardando…" : "Entrar al campus"}
         </button>
         <button className="btn btn-ghost mt-2" type="button" onClick={() => void signOut()}>
           Salir

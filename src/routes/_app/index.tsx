@@ -5,7 +5,7 @@ import { useIngress } from "@/components/ingress";
 import { Ring } from "@/components/ring";
 import { APPS, CHANNEL, EVENTS, MATERIALS, courseById, daysUntil, formatDay, professorById, stateLabel } from "@/lib/catalog";
 import { useCurrentUser } from "@/lib/auth/use-current-user";
-import { continueStudy, doneSet, firstName, materialMap, startedProgress } from "@/lib/progress";
+import { doneSet, firstName, materialMap } from "@/lib/progress";
 
 export const Route = createFileRoute("/_app/")({ component: Home });
 
@@ -30,9 +30,12 @@ function Home() {
   const role = ingress?.profile?.role;
   const focusId = role === "profesor" ? ingress?.profile?.teaches : ingress?.profile?.studyId;
   const folder = role === "ceo" ? MATERIALS : MATERIALS.filter((item) => item.courseId === focusId);
+  const programs = ingress?.programs ?? [];
+  const focus = programs.find((program) => program.id === focusId) ?? null;
   const done = doneSet(snapshot.lessons);
-  const overall = startedProgress(done);
-  const next = continueStudy(done, focusId);
+  const focusDone = focus ? focus.lessons.filter((lesson) => done.has(lesson.id)).length : 0;
+  const focusPct = focus && focus.lessons.length > 0 ? Math.round((100 * focusDone) / focus.lessons.length) : 0;
+  const nextLesson = focus?.lessons.find((lesson) => !done.has(lesson.id)) ?? null;
   const states = materialMap(snapshot.materials);
   const missing = folder.filter((item) => states.get(item.id) === "missing");
   const upcoming = EVENTS.map((event) => ({ event, days: daysUntil(event.date) }))
@@ -57,22 +60,24 @@ function Home() {
       </header>
 
       <section className="glass grid gap-6 p-5 md:grid-cols-[auto_1fr] md:p-7">
-        <Ring value={overall.pct} caption="avance" />
+        <Ring value={focusPct} caption="avance" />
         <div className="min-w-0">
-          <p className="kicker">{next ? next.course.track : "Academia"}</p>
-          <h2 className="mt-2 text-3xl font-medium tracking-tight">{next?.course.title ?? "Academia al día"}</h2>
+          <p className="kicker">{focus?.track || "Academia"}</p>
+          <h2 className="mt-2 text-3xl font-medium tracking-tight">{focus?.title ?? "Sin programa publicado"}</h2>
           <p className="mt-2 max-w-xl text-sm text-muted">
-            {next
-              ? `Siguiente: ${next.lesson.title}. ${professorById(next.course.professorId)?.name}.`
-              : "No queda una lección abierta."}
+            {nextLesson
+              ? `Siguiente: ${nextLesson.title}.${focus?.professorName ? ` ${focus.professorName}.` : ""}`
+              : focus
+                ? "No quedan lecciones pendientes en este programa."
+                : "El equipo todavía no cargó el programa. Hasta entonces la mesa no inventa cursos."}
           </p>
           <div className="mt-5 flex items-center gap-3">
-            <div className="track flex-1"><span style={{ width: `${next?.progress.pct ?? overall.pct}%` }} /></div>
-            <span className="mono text-xs tabular-nums text-muted">{next?.progress.pct ?? overall.pct}%</span>
+            <div className="track flex-1"><span style={{ width: `${focusPct}%` }} /></div>
+            <span className="mono text-xs tabular-nums text-muted">{focusPct}%</span>
           </div>
           <div className="mt-5 flex flex-wrap gap-2">
-            {next ? (
-              <Link to="/cursos/$courseId" params={{ courseId: next.course.id }} className="btn btn-ink">
+            {focus ? (
+              <Link to="/cursos/$courseId" params={{ courseId: focus.id }} className="btn btn-ink">
                 Entrar al estudio
               </Link>
             ) : null}

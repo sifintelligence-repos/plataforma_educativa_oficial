@@ -2,7 +2,6 @@ import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { createServerFn } from "@tanstack/react-start";
 import { authMiddleware } from "@/lib/auth/middleware";
 import { DIRECTORY } from "@/lib/academy.config";
-import { COURSES } from "@/lib/catalog";
 import { getSql } from "@/lib/db";
 
 const CEO_CODE = "SIF-DIRECCION";
@@ -21,6 +20,7 @@ export type IngressProfile = {
   paymentStatus: PaymentStatus;
   paymentRef: string | null;
   hasDocument: boolean;
+  phone: string;
 };
 
 export type IngressPerson = IngressProfile & { userId: string };
@@ -56,12 +56,27 @@ export type DirectMessage = {
   body: string;
 };
 
+export type PublishedProgram = {
+  id: string;
+  index: string;
+  title: string;
+  summary: string;
+  track: string;
+  level: string;
+  hours: string;
+  price: string;
+  status: "abierta" | "pronto";
+  professorName: string;
+  lessons: { id: string; title: string }[];
+};
+
 export type IngressSnapshot = {
   profile: IngressProfile | null;
   classes: AcademyClass[];
   events: ExtraEvent[];
   contacts: IngressContact[];
   people: IngressPerson[];
+  programs: PublishedProgram[];
 };
 
 type ProfileRow = {
@@ -70,6 +85,7 @@ type ProfileRow = {
   name: string | null;
   role: string;
   age: number;
+  phone?: string | null;
   study_id: string | null;
   teaches: string | null;
   payment_status: string;
@@ -96,7 +112,7 @@ function asPayment(value: string): PaymentStatus {
 }
 
 function courseOk(id: string) {
-  return COURSES.some((course) => course.id === id);
+  return /^[a-z0-9-]{2,48}$/.test(id);
 }
 
 function slotFor(email: string) {
@@ -151,6 +167,7 @@ function mapProfile(row: ProfileRow): IngressProfile {
     paymentStatus: asPayment(row.payment_status),
     paymentRef: row.payment_ref,
     hasDocument: asBool(row.has_document),
+    phone: row.phone ?? "",
   };
 }
 
@@ -167,7 +184,7 @@ async function gmailFor(userId: string) {
 async function ownRow(userId: string) {
   const sql = await getSql();
   const rows = await sql<ProfileRow>`
-    select p.user_id, p.gmail, u.name, p.role, p.age, p.study_id, p.teaches, p.payment_status, p.payment_ref,
+    select p.user_id, p.gmail, u.name, p.role, p.age, p.phone, p.study_id, p.teaches, p.payment_status, p.payment_ref,
       (p.document_data is not null and p.document_data <> '') as has_document,
       p.password_salt, p.password_hash
     from ingress_profiles p
@@ -184,13 +201,51 @@ function canPair(me: ProfileRow, other: ProfileRow) {
   return false;
 }
 
+async function loadPrograms(): Promise<PublishedProgram[]> {
+  const sql = await getSql();
+  const programs = await sql<{
+    id: string;
+    title: string;
+    summary: string;
+    track: string;
+    level: string;
+    hours: string;
+    price: string;
+    status: string;
+    professor_name: string;
+  }>`
+    select id, title, summary, track, level, hours, price, status, professor_name
+    from academy_programs
+    order by sort_index asc, created_at asc
+  `;
+  const lessons = await sql<{ id: string; program_id: string; title: string; position: number }>`
+    select id, program_id, title, position from academy_lessons order by position asc
+  `;
+  return programs.map((program, index) => ({
+    id: program.id,
+    index: String(index + 1).padStart(2, "0"),
+    title: program.title,
+    summary: program.summary,
+    track: program.track,
+    level: program.level,
+    hours: program.hours,
+    price: program.price,
+    status: program.status === "pronto" ? "pronto" : "abierta",
+    professorName: program.professor_name,
+    lessons: lessons
+      .filter((lesson) => lesson.program_id === program.id)
+      .map((lesson) => ({ id: lesson.id, title: lesson.title })),
+  }));
+}
+
 export const getIngress = createServerFn({ method: "GET" })
   .middleware([authMiddleware])
   .handler(async ({ context }): Promise<IngressSnapshot> => {
     await applyDirectory(context.userId);
     const sql = await getSql();
+    const programs = await loadPrograms();
     const mine = await ownRow(context.userId);
-    if (!mine) return { profile: null, classes: [], events: [], contacts: [], people: [] };
+    if (!mine) return { profile: null, classes: [], events: [], contacts: [], people: [], programs };
 
     const classes = await sql<{ id: number; course_id: string; title: string; body: string; gmail: string }>`
       select c.id, c.course_id, c.title, c.body, p.gmail
@@ -279,7 +334,95 @@ export const getIngress = createServerFn({ method: "GET" })
         role: asRole(row.role),
       })),
       people: people.map((row) => ({ userId: row.user_id, ...mapProfile(row) })),
+      programs,
     };
+  });
+
+export const saveIntake = createServerFn({ method: "POST" })
+  .validator((input: { gmail?: string; phone?: string; age?: number; studyId?: string }) => {
+    const gmail = String(input?.gmail ?? "").trim().toLowerCase();
+    const phone = String(input?.phone ?? "").replace(/[^\d+]/g, "").slice(0, 20);
+    const age = Number(input?.age);
+    const studyId = String(input?.studyId ?? "").trim();
+    if (!gmail.endsWith("@gmail.com")) throw new Error("Tiene que ser un Gmail");
+    if (phone.length < 8) throw new Error("Falta el teléfono");
+    if (!Number.isInteger(age) || age < 10 || age > 99) throw new Error("La edad va de 10 a 99");
+    return { gmail, phone, age, studyId };
+  })
+  .middleware([authMiddleware])
+  .handler(async ({ context, data }) => {
+    const { email } = await gmailFor(context.userId);
+    if (data.gmail !== email) throw new Error("Usá el Gmail con el que creaste la cuenta");
+    const programs = await loadPrograms();
+    const existing = await ownRow(context.userId);
+    const slot = slotFor(email);
+    const role = slot?.role ?? (existing ? asRole(existing.role) : "estudiante");
+    if (role === "estudiante") {
+      if (programs.length === 0) throw new Error("El equipo todavía no cargó programas");
+      if (!programs.some((program) => program.id === data.studyId)) throw new Error("Elegí qué vas a estudiar");
+    }
+    const studyId = role === "estudiante" ? data.studyId : null;
+    const sql = await getSql();
+    if (existing) {
+      await sql`
+        update ingress_profiles
+        set phone = ${data.phone}, age = ${data.age}, gmail = ${email}, study_id = ${studyId}
+        where user_id = ${context.userId}
+      `;
+    } else {
+      const { salt, hash } = hashPassword("ingreso");
+      await sql`
+        insert into ingress_profiles (
+          user_id, gmail, role, age, phone, study_id, teaches, paid_claim, payment_status, password_salt, password_hash
+        ) values (
+          ${context.userId}, ${email}, ${role}, ${data.age}, ${data.phone}, ${studyId}, ${slot?.teaches ?? null},
+          ${"no"}, ${slot?.payment ?? "impago"}, ${salt}, ${hash}
+        )
+      `;
+    }
+    await applyDirectory(context.userId);
+    return { ok: true as const };
+  });
+
+export const publishProgram = createServerFn({ method: "POST" })
+  .validator((input: { title?: string; summary?: string; track?: string; level?: string; hours?: string; price?: string; professorName?: string; lessons?: string }) => {
+    const title = String(input?.title ?? "").trim().slice(0, 120);
+    const lessons = String(input?.lessons ?? "")
+      .split("\n")
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .slice(0, 40);
+    if (title.length < 3) throw new Error("Falta el nombre del programa");
+    if (lessons.length === 0) throw new Error("Cargá al menos una lección");
+    return {
+      title,
+      summary: String(input?.summary ?? "").trim().slice(0, 400),
+      track: String(input?.track ?? "").trim().slice(0, 60),
+      level: String(input?.level ?? "").trim().slice(0, 60),
+      hours: String(input?.hours ?? "").trim().slice(0, 40),
+      price: String(input?.price ?? "").trim().slice(0, 40),
+      professorName: String(input?.professorName ?? "").trim().slice(0, 80),
+      lessons,
+    };
+  })
+  .middleware([authMiddleware])
+  .handler(async ({ context, data }) => {
+    const mine = await ownRow(context.userId);
+    if (mine?.role !== "ceo") throw new Error("Solo dirección publica programas");
+    const id = `${data.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 24) || "programa"}-${randomBytes(2).toString("hex")}`;
+    const sql = await getSql();
+    const count = await sql<{ n: number }>`select count(*)::int as n from academy_programs`;
+    await sql`
+      insert into academy_programs (id, title, summary, track, level, hours, price, professor_name, sort_index)
+      values (${id}, ${data.title}, ${data.summary}, ${data.track}, ${data.level}, ${data.hours}, ${data.price}, ${data.professorName}, ${Number(count[0]?.n ?? 0)})
+    `;
+    for (const [index, title] of data.lessons.entries()) {
+      await sql`
+        insert into academy_lessons (id, program_id, title, position)
+        values (${`${id}-${index + 1}`}, ${id}, ${title}, ${index + 1})
+      `;
+    }
+    return { ok: true as const };
   });
 
 export const confirmEntry = createServerFn({ method: "POST" })
@@ -462,6 +605,10 @@ export const adminUpdatePerson = createServerFn({ method: "POST" })
     const teaches = data.role === "profesor" ? data.courseId : null;
     const payment = data.role === "estudiante" ? (target.payment_status === "no_aplica" ? "impago" : target.payment_status) : "no_aplica";
     const sql = await getSql();
+    if (data.role !== "ceo") {
+      const known = await sql<{ id: string }>`select id from academy_programs where id = ${data.courseId}`;
+      if (!known[0]) throw new Error("Ese programa no está publicado");
+    }
     await sql`
       update ingress_profiles
       set role = ${data.role}, study_id = ${studyId}, teaches = ${teaches}, payment_status = ${payment}
@@ -514,7 +661,7 @@ export const addClass = createServerFn({ method: "POST" })
     const courseId = String(input?.courseId ?? "");
     const title = String(input?.title ?? "").trim().slice(0, 120);
     const body = String(input?.body ?? "").trim().slice(0, 2000);
-    if (!courseOk(courseId) || title.length < 3 || body.length < 3) throw new Error("Clase incompleta");
+    if (!courseId || title.length < 3 || body.length < 3) throw new Error("Clase incompleta");
     return { courseId, title, body };
   })
   .middleware([authMiddleware])
@@ -523,6 +670,8 @@ export const addClass = createServerFn({ method: "POST" })
     if (!mine || (mine.role !== "profesor" && mine.role !== "ceo")) throw new Error("Sin permiso");
     if (mine.role === "profesor" && mine.teaches !== data.courseId) throw new Error("Esa materia no es tuya");
     const sql = await getSql();
+    const known = await sql<{ id: string }>`select id from academy_programs where id = ${data.courseId}`;
+    if (!known[0]) throw new Error("Ese programa no está publicado");
     await sql`
       insert into academy_classes (author_id, course_id, title, body)
       values (${context.userId}, ${data.courseId}, ${data.title}, ${data.body})
