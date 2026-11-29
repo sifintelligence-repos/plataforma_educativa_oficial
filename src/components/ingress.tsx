@@ -3,6 +3,7 @@ import { signOut } from "@/lib/auth/client";
 import { useCurrentUserState } from "@/lib/auth/use-current-user";
 import {
   getIngress,
+  redeemAccess,
   saveIntake,
   type IngressSnapshot,
 } from "@/lib/ingress.functions";
@@ -34,7 +35,7 @@ export function IngressProvider({ children }: { children: ReactNode }) {
         if (!cancelled) setSnapshot(data);
       })
       .catch(() => {
-        if (!cancelled) setSnapshot({ profile: null, classes: [], events: [], contacts: [], people: [], programs: [] });
+        if (!cancelled) setSnapshot({ profile: null, classes: [], events: [], contacts: [], people: [], programs: [], notices: [] });
       });
     return () => {
       cancelled = true;
@@ -76,7 +77,66 @@ export function IngressGate({ children }: { children: ReactNode }) {
     );
   }
 
+  if (profile.role === "estudiante" && profile.accessStatus !== "en_clase") {
+    return <AccessHold status={profile.accessStatus} onDone={reload} />;
+  }
+
   return children;
+}
+
+function AccessHold({ status, onDone }: { status: "pendiente" | "autorizado" | "en_clase"; onDone: () => void }) {
+  const [code, setCode] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
+
+  useEffect(() => {
+    const id = window.setInterval(onDone, 8000);
+    return () => window.clearInterval(id);
+  }, [onDone]);
+
+  async function onSubmit(event: FormEvent) {
+    event.preventDefault();
+    setPending(true);
+    setError(null);
+    try {
+      await redeemAccess({ data: { code } });
+      onDone();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "No se abrió la clase.");
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <main className="grid min-h-screen place-items-center px-4 py-8">
+      <form className="glass w-full max-w-md p-6 md:p-8" onSubmit={onSubmit}>
+        <p className="kicker">Autorización</p>
+        <h1 className="mt-2 text-4xl font-light tracking-tight">Todavía no entrás a clase</h1>
+        {status === "pendiente" ? (
+          <p className="mt-3 text-sm text-muted">
+            Avisamos a dirección. El CEO tiene que autorizarte y pasarte el código único de quien maneja la plataforma.
+          </p>
+        ) : (
+          <p className="mt-3 text-sm text-muted">Dirección ya autorizó. Pegá el código que te dieron.</p>
+        )}
+        <label className="mt-5 grid gap-1 text-sm">
+          Código de clase
+          <input className="field mono uppercase" value={code} onChange={(e) => setCode(e.target.value)} autoComplete="off" disabled={status === "pendiente"} />
+        </label>
+        {error ? <p className="mt-3 text-sm text-brass">{error}</p> : null}
+        <button className="btn btn-ink mt-4" type="submit" disabled={pending || status === "pendiente"}>
+          {pending ? "Comprobando…" : "Entrar a mi clase"}
+        </button>
+        <button className="btn btn-ghost mt-2" type="button" onClick={onDone}>
+          Actualizar
+        </button>
+        <button className="btn btn-ghost mt-2" type="button" onClick={() => void signOut()}>
+          Salir
+        </button>
+      </form>
+    </main>
+  );
 }
 
 function Intake({

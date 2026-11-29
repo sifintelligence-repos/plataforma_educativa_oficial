@@ -21,9 +21,10 @@ export type IngressProfile = {
   paymentRef: string | null;
   hasDocument: boolean;
   phone: string;
+  accessStatus: "pendiente" | "autorizado" | "en_clase";
 };
 
-export type IngressPerson = IngressProfile & { userId: string };
+export type IngressPerson = IngressProfile & { userId: string; accessCode: string };
 
 export type AcademyClass = {
   id: number;
@@ -70,6 +71,16 @@ export type PublishedProgram = {
   lessons: { id: string; title: string }[];
 };
 
+export type EntryNotice = {
+  id: number;
+  gmail: string;
+  name: string;
+  phone: string;
+  studyTitle: string;
+  mailed: boolean;
+  mailNote: string;
+};
+
 export type IngressSnapshot = {
   profile: IngressProfile | null;
   classes: AcademyClass[];
@@ -77,6 +88,7 @@ export type IngressSnapshot = {
   contacts: IngressContact[];
   people: IngressPerson[];
   programs: PublishedProgram[];
+  notices: EntryNotice[];
 };
 
 type ProfileRow = {
@@ -93,6 +105,8 @@ type ProfileRow = {
   has_document: boolean;
   password_salt?: string;
   password_hash?: string;
+  access_status?: string | null;
+  access_code?: string | null;
 };
 
 function asBool(value: unknown) {
@@ -149,6 +163,41 @@ function hashPassword(password: string) {
   return { salt, hash };
 }
 
+function sameCode(left: string, right: string) {
+  const a = Buffer.from(left);
+  const b = Buffer.from(right);
+  if (a.length !== b.length) return false;
+  return timingSafeEqual(a, b);
+}
+
+async function mailCeo(subject: string, text: string) {
+  const user = process.env.GMAIL_USER?.trim();
+  const pass = process.env.GMAIL_APP_PASSWORD?.replace(/\s/g, "");
+  const to = DIRECTORY.ceoGmails.map((gmail) => gmail.trim()).filter(Boolean);
+  if (!user || !pass || to.length === 0) {
+    return { mailed: false, note: "Falta GMAIL_USER y GMAIL_APP_PASSWORD" };
+  }
+  try {
+    const nodemailer = await import("nodemailer");
+    const transport = nodemailer.createTransport({
+      host: "smtp.gmail.com",
+      port: 465,
+      secure: true,
+      auth: { user, pass },
+    });
+    await transport.sendMail({
+      from: `"Campus SIF" <${user}>`,
+      to: to.join(", "),
+      subject,
+      text,
+    });
+    return { mailed: true, note: "Enviado al Gmail de dirección" };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "No se pudo enviar";
+    return { mailed: false, note: message.slice(0, 180) };
+  }
+}
+
 function verifyPassword(password: string, salt: string, hash: string) {
   const next = scryptSync(password, salt, 32);
   const prev = Buffer.from(hash, "hex");
@@ -168,6 +217,7 @@ function mapProfile(row: ProfileRow): IngressProfile {
     paymentRef: row.payment_ref,
     hasDocument: asBool(row.has_document),
     phone: row.phone ?? "",
+    accessStatus: row.access_status === "autorizado" || row.access_status === "en_clase" ? row.access_status : "pendiente",
   };
 }
 
@@ -185,6 +235,7 @@ async function ownRow(userId: string) {
   const sql = await getSql();
   const rows = await sql<ProfileRow>`
     select p.user_id, p.gmail, u.name, p.role, p.age, p.phone, p.study_id, p.teaches, p.payment_status, p.payment_ref,
+      p.access_status, p.access_code,
       (p.document_data is not null and p.document_data <> '') as has_document,
       p.password_salt, p.password_hash
     from ingress_profiles p
@@ -245,7 +296,7 @@ export const getIngress = createServerFn({ method: "GET" })
     const sql = await getSql();
     const programs = await loadPrograms();
     const mine = await ownRow(context.userId);
-    if (!mine) return { profile: null, classes: [], events: [], contacts: [], people: [], programs };
+    if (!mine) return { profile: null, classes: [], events: [], contacts: [], people: [], programs, notices: [] };
 
     const classes = await sql<{ id: number; course_id: string; title: string; body: string; gmail: string }>`
       select c.id, c.course_id, c.title, c.body, p.gmail
@@ -301,7 +352,8 @@ export const getIngress = createServerFn({ method: "GET" })
     const people =
       mine.role === "ceo"
         ? await sql<ProfileRow>`
-            select p.user_id, p.gmail, u.name, p.role, p.age, p.study_id, p.teaches, p.payment_status, p.payment_ref,
+            select p.user_id, p.gmail, u.name, p.role, p.age, p.phone, p.study_id, p.teaches, p.payment_status, p.payment_ref,
+              p.access_status, p.access_code,
               (p.document_data is not null and p.document_data <> '') as has_document
             from ingress_profiles p
             left join "user" u on u.id = p.user_id
@@ -333,8 +385,39 @@ export const getIngress = createServerFn({ method: "GET" })
         name: row.name?.trim() || row.gmail,
         role: asRole(row.role),
       })),
-      people: people.map((row) => ({ userId: row.user_id, ...mapProfile(row) })),
+      people: people.map((row) => ({
+        userId: row.user_id,
+        ...mapProfile(row),
+        accessCode: row.access_code ?? "",
+      })),
       programs,
+      notices:
+        mine.role === "ceo"
+          ? (
+              await sql<{
+                id: number;
+                gmail: string;
+                person_name: string;
+                phone: string;
+                study_title: string;
+                mailed: boolean;
+                mail_note: string;
+              }>`
+                select id, gmail, person_name, phone, study_title, mailed, mail_note
+                from entry_notices
+                order by id desc
+                limit 20
+              `
+            ).map((row) => ({
+              id: Number(row.id),
+              gmail: row.gmail,
+              name: row.person_name,
+              phone: row.phone,
+              studyTitle: row.study_title,
+              mailed: asBool(row.mailed),
+              mailNote: row.mail_note,
+            }))
+          : [],
     };
   });
 
@@ -373,14 +456,83 @@ export const saveIntake = createServerFn({ method: "POST" })
       const { salt, hash } = hashPassword("ingreso");
       await sql`
         insert into ingress_profiles (
-          user_id, gmail, role, age, phone, study_id, teaches, paid_claim, payment_status, password_salt, password_hash
+          user_id, gmail, role, age, phone, study_id, teaches, paid_claim, payment_status, password_salt, password_hash, access_status
         ) values (
           ${context.userId}, ${email}, ${role}, ${data.age}, ${data.phone}, ${studyId}, ${slot?.teaches ?? null},
-          ${"no"}, ${slot?.payment ?? "impago"}, ${salt}, ${hash}
+          ${"no"}, ${slot?.payment ?? "impago"}, ${salt}, ${hash}, ${role === "estudiante" ? "pendiente" : "en_clase"}
         )
       `;
     }
     await applyDirectory(context.userId);
+    if (role === "estudiante") {
+      const prior = await sql<{ id: number }>`select id from entry_notices where user_id = ${context.userId} limit 1`;
+      if (!prior[0]) {
+        const who = await gmailFor(context.userId);
+        const study = programs.find((program) => program.id === studyId)?.title ?? "";
+        const mail = await mailCeo(
+          "SIF · alguien quiere entrar",
+          [
+            `${who.name || email} pidió entrar al campus.`,
+            `Gmail: ${email}`,
+            `Teléfono: ${data.phone}`,
+            `Edad: ${data.age}`,
+            `Programa: ${study || "sin programa"}`,
+            "",
+            "En Dirección, autorizá el ingreso y pegá el código único que te dé quien maneja la plataforma.",
+            "Con ese código la persona entra a su clase.",
+          ].join("\n"),
+        );
+        await sql`
+          insert into entry_notices (user_id, gmail, person_name, phone, study_title, mailed, mail_note)
+          values (${context.userId}, ${email}, ${who.name || email}, ${data.phone}, ${study}, ${mail.mailed}, ${mail.note})
+        `;
+      }
+    }
+    return { ok: true as const };
+  });
+
+export const authorizeEntry = createServerFn({ method: "POST" })
+  .validator((input: { userId?: string; code?: string }) => {
+    const userId = String(input?.userId ?? "");
+    const code = String(input?.code ?? "").trim().toUpperCase().replace(/\s/g, "");
+    if (!userId) throw new Error("Falta la persona");
+    if (!/^[A-Z0-9-]{6,24}$/.test(code)) throw new Error("El código tiene que tener entre 6 y 24 letras o números");
+    return { userId, code };
+  })
+  .middleware([authMiddleware])
+  .handler(async ({ context, data }) => {
+    const mine = await ownRow(context.userId);
+    if (mine?.role !== "ceo") throw new Error("Solo dirección autoriza");
+    const target = await ownRow(data.userId);
+    if (!target || asRole(target.role) !== "estudiante") throw new Error("Esa cuenta no es de un estudiante");
+    const sql = await getSql();
+    await sql`
+      update ingress_profiles
+      set access_status = 'autorizado', access_code = ${data.code}
+      where user_id = ${data.userId}
+    `;
+    return { ok: true as const };
+  });
+
+export const redeemAccess = createServerFn({ method: "POST" })
+  .validator((input: { code?: string }) => {
+    const code = String(input?.code ?? "").trim().toUpperCase().replace(/\s/g, "");
+    if (!/^[A-Z0-9-]{6,24}$/.test(code)) throw new Error("El código no tiene el formato");
+    return { code };
+  })
+  .middleware([authMiddleware])
+  .handler(async ({ context, data }) => {
+    const mine = await ownRow(context.userId);
+    if (!mine || asRole(mine.role) !== "estudiante") throw new Error("No corresponde");
+    if (mine.access_status === "en_clase") return { ok: true as const };
+    if (mine.access_status !== "autorizado" || !mine.access_code) throw new Error("Dirección todavía no autorizó tu ingreso");
+    if (!sameCode(data.code, mine.access_code.toUpperCase())) throw new Error("Ese código no es el de tu clase");
+    const sql = await getSql();
+    await sql`
+      update ingress_profiles
+      set access_status = 'en_clase'
+      where user_id = ${context.userId}
+    `;
     return { ok: true as const };
   });
 

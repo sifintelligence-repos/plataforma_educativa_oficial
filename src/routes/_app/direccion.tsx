@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { useIngress } from "@/components/ingress";
-import { adminUpdatePerson, publishProgram, readDocument, reviewPayment } from "@/lib/ingress.functions";
+import { adminUpdatePerson, authorizeEntry, publishProgram, readDocument, reviewPayment } from "@/lib/ingress.functions";
 import type { IngressPerson, PublishedProgram } from "@/lib/ingress.functions";
 
 export const Route = createFileRoute("/_app/direccion")({ component: DirectionPage });
@@ -46,6 +46,22 @@ function DirectionPage() {
         Cambiá rol, programa y pago. Los Gmail que entran siempre como CEO se fijan en la configuración de los desarrolladores.
       </p>
       {error ? <p className="mt-3 text-sm text-brass">{error}</p> : null}
+      <section className="glass mt-5 p-5">
+        <p className="kicker">Avisos de ingreso</p>
+        {snapshot.notices.length === 0 ? (
+          <p className="mt-2 text-sm text-muted">Cuando alguien complete la ficha, el aviso queda acá y también se manda a tu Gmail.</p>
+        ) : (
+          <ul className="mt-3 grid gap-3">
+            {snapshot.notices.map((notice) => (
+              <li key={notice.id} className="border-t border-white/10 pt-3 text-sm first:border-0 first:pt-0">
+                <p className="font-medium">{notice.name}</p>
+                <p className="text-muted">{notice.gmail} · {notice.phone} · {notice.studyTitle || "sin programa"}</p>
+                <p className="mono mt-1 text-[11px] text-brass">{notice.mailed ? "Mail enviado" : notice.mailNote}</p>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
       <PublishForm onSaved={reload} onError={setError} />
       <ul className="mt-5 grid gap-3">
         {snapshot.people.filter((person) => person.gmail !== snapshot.profile?.gmail).length === 0 ? (
@@ -141,6 +157,7 @@ function PersonCard({
 }) {
   const [role, setRole] = useState(person.role);
   const [courseId, setCourseId] = useState(person.studyId ?? person.teaches ?? programs[0]?.id ?? "");
+  const [code, setCode] = useState("");
   const [pending, setPending] = useState(false);
   const study = programs.find((program) => program.id === (person.studyId ?? person.teaches));
 
@@ -165,8 +182,7 @@ function PersonCard({
         {person.age > 0 ? ` · ${person.age} años` : ""}
       </p>
       <p className="mt-1 text-sm">
-        {study?.title ?? "Sin programa"} · pago {person.paymentStatus}
-        {person.paymentRef ? ` · ${person.paymentRef}` : ""}
+        {study?.title ?? "Sin programa"} · {person.role === "estudiante" ? (person.accessStatus === "en_clase" ? "en clase" : person.accessStatus === "autorizado" ? "código cargado" : "esperando autorización") : person.role}
       </p>
       <div className="mt-3 grid gap-2 sm:grid-cols-2">
         <label className="grid gap-1 text-sm">
@@ -190,6 +206,30 @@ function PersonCard({
           </label>
         )}
       </div>
+      {person.role === "estudiante" && person.accessStatus !== "en_clase" ? (
+        <div className="mt-3 grid gap-2">
+          <label className="grid gap-1 text-sm">
+            Código único de la plataforma
+            <input className="field mono uppercase" value={code} onChange={(e) => setCode(e.target.value)} placeholder="El que te pasa quien maneja la plataforma" />
+          </label>
+          {person.accessCode ? <p className="mono text-xs text-brass">Código vigente: {person.accessCode}</p> : null}
+          <button
+            type="button"
+            className="btn btn-ink"
+            disabled={pending}
+            onClick={() => {
+              setPending(true);
+              onError(null);
+              void authorizeEntry({ data: { userId: person.userId, code } })
+                .then(() => onSaved())
+                .catch((err) => onError(err instanceof Error ? err.message : "No se autorizó."))
+                .finally(() => setPending(false));
+            }}
+          >
+            Autorizar ingreso
+          </button>
+        </div>
+      ) : null}
       <div className="mt-3 flex flex-wrap gap-2">
         <button type="button" className="btn btn-ink" disabled={pending} onClick={() => void save()}>
           {pending ? "Guardando…" : "Guardar"}
