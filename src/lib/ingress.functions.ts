@@ -227,7 +227,7 @@ async function gmailFor(userId: string) {
     select email, name from "user" where id = ${userId}
   `;
   const email = rows[0]?.email?.trim().toLowerCase() ?? "";
-  if (!email.endsWith("@gmail.com")) throw new Error("La cuenta tiene que ser un Gmail");
+  if (!email.includes("@")) throw new Error("Falta el correo");
   return { email, name: rows[0]?.name ?? "" };
 }
 
@@ -419,6 +419,33 @@ export const getIngress = createServerFn({ method: "GET" })
             }))
           : [],
     };
+  });
+
+export const openCampus = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .handler(async ({ context }) => {
+    const sql = await getSql();
+    const rows = await sql<{ email: string }>`select email from "user" where id = ${context.userId}`;
+    const email = rows[0]?.email?.trim().toLowerCase() ?? "";
+    if (!email.includes("@")) throw new Error("Falta el correo");
+    const existing = await ownRow(context.userId);
+    const slot = slotFor(email);
+    const role = slot?.role ?? (existing ? asRole(existing.role) : "estudiante");
+    if (!existing) {
+      const { salt, hash } = hashPassword("ingreso");
+      await sql`
+        insert into ingress_profiles (
+          user_id, gmail, role, age, phone, study_id, teaches, paid_claim, payment_status, password_salt, password_hash, access_status
+        ) values (
+          ${context.userId}, ${email}, ${role}, ${0}, ${""}, ${null}, ${slot?.teaches ?? null},
+          ${"no"}, ${slot?.payment ?? "impago"}, ${salt}, ${hash}, ${"en_clase"}
+        )
+      `;
+    } else if (existing.access_status !== "en_clase") {
+      await sql`update ingress_profiles set access_status = 'en_clase' where user_id = ${context.userId}`;
+    }
+    await applyDirectory(context.userId);
+    return { ok: true as const };
   });
 
 export const saveIntake = createServerFn({ method: "POST" })

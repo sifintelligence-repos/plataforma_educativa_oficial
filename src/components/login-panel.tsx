@@ -6,7 +6,6 @@ import { COHORT, FIRM, TAGLINE } from "@/lib/catalog";
 export function LoginPanel() {
   const router = useRouter();
   const [mode, setMode] = useState<"enter" | "create">("enter");
-  const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -21,19 +20,17 @@ export function LoginPanel() {
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
     setError(null);
-    if (!email.trim().toLowerCase().endsWith("@gmail.com") || password.length < 8) {
-      setError("Usá un Gmail y una clave de al menos 8 caracteres.");
+    if (!email.trim().includes("@") || password.length < 8) {
+      setError("Usá un correo y una clave de al menos 8 caracteres.");
       return;
     }
-    if (mode === "create" && name.trim().length < 2) {
-      setError("Escribe tu nombre para la academia.");
-      return;
-    }
+    const account = email.trim();
+    const display = account.split("@")[0] || "Alumno";
     setPending(true);
     const result =
       mode === "create"
-        ? await authClient.signUp.email({ email: email.trim(), password, name: name.trim() })
-        : await authClient.signIn.email({ email: email.trim(), password });
+        ? await authClient.signUp.email({ email: account, password, name: display })
+        : await authClient.signIn.email({ email: account, password });
     setPending(false);
     if (result.error) {
       const message = result.error.message ?? "";
@@ -67,19 +64,13 @@ export function LoginPanel() {
           <h2 className="font-serif text-3xl">{mode === "create" ? "Crear cuenta" : "Entrar al campus"}</h2>
           <p className="mt-1 text-sm text-muted">Tu mesa queda guardada en tu cuenta.</p>
           <form className="mt-5 grid gap-3" onSubmit={onSubmit}>
-            {mode === "create" ? (
-              <label className="grid gap-1 text-sm">
-                Nombre
-                <input className="field" value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" />
-              </label>
-            ) : null}
             <label className="grid gap-1 text-sm">
-              Gmail
+              Correo
               <input
                 className="field"
                 type="email"
                 value={email}
-                placeholder="tunombre@gmail.com"
+                placeholder="tunombre@correo.com"
                 onChange={(e) => setEmail(e.target.value)}
                 autoComplete="email"
               />
