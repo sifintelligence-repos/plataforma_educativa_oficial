@@ -24,6 +24,7 @@ import { Route as AppAppsAppIdRouteImport } from './routes/_app/apps/$appId'
 import { Route as AppCursosIndexRouteImport } from './routes/_app/cursos/index'
 import { Route as AppCursosCourseIdRouteImport } from './routes/_app/cursos/$courseId'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
+import { Route as AppCursosTemaTrackRouteImport } from './routes/_app/cursos/tema/$track'
 
 const AppRoute = AppRouteImport.update({
   id: '/_app',
@@ -99,6 +100,11 @@ const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
   path: '/api/auth/$',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AppCursosTemaTrackRoute = AppCursosTemaTrackRouteImport.update({
+  id: '/cursos/tema/$track',
+  path: '/cursos/tema/$track',
+  getParentRoute: () => AppRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
@@ -115,6 +121,7 @@ export interface FileRoutesByFullPath {
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/apps/': typeof AppAppsIndexRoute
   '/cursos/': typeof AppCursosIndexRoute
+  '/cursos/tema/$track': typeof AppCursosTemaTrackRoute
 }
 export interface FileRoutesByTo {
   '/login': typeof LoginRoute
@@ -131,6 +138,7 @@ export interface FileRoutesByTo {
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/apps': typeof AppAppsIndexRoute
   '/cursos': typeof AppCursosIndexRoute
+  '/cursos/tema/$track': typeof AppCursosTemaTrackRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -149,6 +157,7 @@ export interface FileRoutesById {
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/_app/apps/': typeof AppAppsIndexRoute
   '/_app/cursos/': typeof AppCursosIndexRoute
+  '/_app/cursos/tema/$track': typeof AppCursosTemaTrackRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -167,6 +176,7 @@ export interface FileRouteTypes {
     | '/api/auth/$'
     | '/apps/'
     | '/cursos/'
+    | '/cursos/tema/$track'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/login'
@@ -183,6 +193,7 @@ export interface FileRouteTypes {
     | '/api/auth/$'
     | '/apps'
     | '/cursos'
+    | '/cursos/tema/$track'
   id:
     | '__root__'
     | '/_app'
@@ -200,6 +211,7 @@ export interface FileRouteTypes {
     | '/api/auth/$'
     | '/_app/apps/'
     | '/_app/cursos/'
+    | '/_app/cursos/tema/$track'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -315,6 +327,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiAuthSplatRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/_app/cursos/tema/$track': {
+      id: '/_app/cursos/tema/$track'
+      path: '/cursos/tema/$track'
+      fullPath: '/cursos/tema/$track'
+      preLoaderRoute: typeof AppCursosTemaTrackRouteImport
+      parentRoute: typeof AppRoute
+    }
   }
 }
 
@@ -331,6 +350,7 @@ interface AppRouteChildren {
   AppCursosCourseIdRoute: typeof AppCursosCourseIdRoute
   AppAppsIndexRoute: typeof AppAppsIndexRoute
   AppCursosIndexRoute: typeof AppCursosIndexRoute
+  AppCursosTemaTrackRoute: typeof AppCursosTemaTrackRoute
 }
 
 const AppRouteChildren: AppRouteChildren = {
@@ -346,6 +366,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppCursosCourseIdRoute: AppCursosCourseIdRoute,
   AppAppsIndexRoute: AppAppsIndexRoute,
   AppCursosIndexRoute: AppCursosIndexRoute,
+  AppCursosTemaTrackRoute: AppCursosTemaTrackRoute,
 }
 
 const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)

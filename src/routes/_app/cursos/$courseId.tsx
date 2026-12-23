@@ -1,5 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useCampus } from "@/components/campus";
+import { boardCourse } from "@/components/course-board";
 import { useIngress } from "@/components/ingress";
 import { doneSet } from "@/lib/progress";
 
@@ -7,9 +8,33 @@ export const Route = createFileRoute("/_app/cursos/$courseId")({ component: Cour
 
 function CoursePage() {
   const { courseId } = Route.useParams();
+  const listed = boardCourse(courseId);
   const { snapshot: ingress } = useIngress();
   const course = ingress?.programs.find((program) => program.id === courseId);
   const { snapshot, loading, error, reload, toggleLesson } = useCampus();
+
+  if (listed && !course) {
+    return (
+      <div className="rise">
+        {listed.track === "all" ? (
+          <Link to="/cursos" className="text-sm text-[#9b9ca6] underline-offset-4 hover:underline">All</Link>
+        ) : (
+          <Link to="/cursos/tema/$track" params={{ track: listed.track }} className="text-sm capitalize text-[#9b9ca6] underline-offset-4 hover:underline">
+            {listed.track}
+          </Link>
+        )}
+        <h1 className="mt-3 text-4xl font-semibold tracking-tight">{listed.title}</h1>
+        <p className="mt-3 max-w-xl text-sm text-[#9b9ca6]">{listed.text}</p>
+        <p className="mt-4 text-sm text-[#c5c6ce]">{listed.start} · {listed.price} · ★ {listed.rating}</p>
+        <div className="mt-4 flex gap-2">
+          {listed.tags.map((tag) => (
+            <span key={tag} className="rounded-lg bg-[#1a1b21] px-2.5 py-1 text-[12px] text-[#b4b5be]">{tag}</span>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
   if (!course) {
     return (
       <div className="glass p-6">
