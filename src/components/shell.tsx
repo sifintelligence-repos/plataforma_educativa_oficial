@@ -45,6 +45,8 @@ export function Shell({ children }: { children: ReactNode }) {
   const [more, setMore] = useState(false);
   const coursesOn = pathname === "/" || pathname.startsWith("/cursos");
 
+  if (pathname === "/eventos") return <>{children}</>;
+
   return (
     <div className="board">
       <aside className="board-col hidden flex-col px-3.5 py-5 lg:flex">
