@@ -158,9 +158,10 @@ export function Shell({ children }: { children: ReactNode }) {
       <nav className="dock glass fixed inset-x-3 bottom-3 z-20 flex lg:hidden" aria-label="Sections">
         {NAV.slice(0, 4).map((item) => {
           const Icon = item.icon;
-          const on = item.label === "Courses" ? coursesOn : false;
+          const on = item.label === "Courses" ? coursesOn : item.label === "Dashboard" ? false : onPath(pathname, item.to, item.exact);
+          const dest = item.label === "Dashboard" ? "/cursos" : item.to;
           return (
-            <Link key={item.label} to="/cursos" className={on ? "nav-link is-on flex-1 flex-col px-1 text-[10px]" : "nav-link flex-1 flex-col px-1 text-[10px]"}>
+            <Link key={item.label} to={dest} className={on ? "nav-link is-on flex-1 flex-col px-1 text-[10px]" : "nav-link flex-1 flex-col px-1 text-[10px]"}>
               <Icon className="size-4" />
               {item.label}
             </Link>
